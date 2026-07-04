@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tiny Golf ⛳</title>
+<style>
+  :root{
+    --sky1:#aee7ff; --sky2:#7fd4ff;
+    --panel:#ffffff; --ink:#3a2e5c;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:"Comic Sans MS","Chalkboard SE","Segoe UI",sans-serif;
+    background:linear-gradient(var(--sky1),var(--sky2));
+    min-height:100vh; display:flex; flex-direction:column; align-items:center;
+    color:var(--ink); user-select:none;
+  }
+  #wrap{width:100%; max-width:990px; padding:10px;}
+  h1{
+    margin:6px 0 8px; text-align:center; font-size:clamp(22px,4vw,34px);
+    color:#fff; text-shadow:0 2px 0 #4a9e3f, 0 4px 8px rgba(0,0,0,.25);
+    letter-spacing:1px;
+  }
+  #hud{
+    display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:center;
+    background:var(--panel); border-radius:16px; padding:8px 14px; margin-bottom:8px;
+    box-shadow:0 3px 0 rgba(0,0,0,.12); font-size:clamp(13px,2.4vw,17px); font-weight:bold;
+  }
+  #hud .chip{background:#f1ecff; border-radius:10px; padding:3px 10px;}
+  #hud button{
+    font:inherit; border:none; border-radius:10px; padding:4px 10px; cursor:pointer;
+    background:#ffd94d; box-shadow:0 2px 0 #d4a800;
+  }
+  #hud button:active{transform:translateY(2px); box-shadow:none;}
+  #stage{position:relative; width:100%;}
+  canvas{
+    display:block; width:100%; height:auto; border-radius:18px;
+    box-shadow:0 6px 0 rgba(0,0,0,.15); touch-action:none; cursor:crosshair;
+  }
+  #overlay{
+    position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(30,20,60,.25); border-radius:18px;
+  }
+  #overlay.show{display:flex;}
+  #card{
+    background:var(--panel); border-radius:22px; padding:22px 34px; text-align:center;
+    box-shadow:0 8px 24px rgba(0,0,0,.3); animation:pop .35s ease-out; max-width:86%;
+  }
+  @keyframes pop{0%{transform:scale(.5); opacity:0;} 70%{transform:scale(1.08);} 100%{transform:scale(1);}}
+  #card .big{font-size:clamp(26px,5vw,40px); margin:0 0 4px;}
+  #card .stars{font-size:clamp(28px,6vw,44px); letter-spacing:4px;}
+  #card p{margin:8px 0; font-size:clamp(15px,3vw,19px);}
+  #card button{
+    font:inherit; font-weight:bold; font-size:clamp(16px,3vw,22px);
+    border:none; border-radius:14px; padding:10px 26px; cursor:pointer; margin-top:6px;
+    background:#5fd35f; color:#fff; box-shadow:0 4px 0 #3ba03b;
+  }
+  #card button:active{transform:translateY(3px); box-shadow:0 1px 0 #3ba03b;}
+  #help{
+    text-align:center; font-size:clamp(12px,2.4vw,15px); margin-top:8px;
+    background:rgba(255,255,255,.75); border-radius:12px; padding:6px 10px;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>⛳ Tiny Golf ⛳</h1>
+  <div id="hud">
+    <span class="chip" id="hudHole">Hole 1 of 6</span>
+    <span class="chip" id="hudName">Sunny Meadow</span>
+    <span class="chip" id="hudPar">Par 2</span>
+    <span class="chip" id="hudStrokes">Strokes: 0</span>
+    <span class="chip" id="hudTotal">Total: 0</span>
+    <button id="btnMute" title="Sound on/off">🔊</button>
+    <button id="btnRestart" title="Start over">↺ Restart</button>
+  </div>
+  <div id="stage">
+    <canvas id="game" width="960" height="600"></canvas>
+    <div id="overlay"><div id="card"></div></div>
+  </div>
+  <div id="help">🎯 <b>Arrow keys</b>: ⬅️➡️ aim, ⬆️⬇️ power, <b>Space</b> to putt! Or <b>drag</b> from the ball where you want it to go. 🖱️</div>
+</div>
+
+<script>
+"use strict";
+/* ============================== TINY GOLF ==============================
+   A single-file mini golf game for kids (ages 5-8).
+   No login, no saving — score lives only for the current visit.
+======================================================================== */
+
+const cv = document.getElementById("game");
+const cx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const BORDER = 16;              // frame wall thickness
+const BALL_R = 11, CUP_R = 15;
+
+/* ---------------------------- Course data ---------------------------- */
+/* rects are [x,y,w,h]; bumpers are [x,y,r] */
+const HOLES = [
+  { name:"Sunny Meadow", par:2, theme:"meadow",
+    tee:[150,300], cup:[810,300], walls:[], bumpers:[], sand:[], water:[], movers:[] },
+
+  { name:"Flower Garden", par:3, theme:"garden",
+    tee:[120,490], cup:[800,110],
+    walls:[[16,16,640,380]], bumpers:[], sand:[], water:[], movers:[] },
+
+  { name:"Sandy Beach", par:3, theme:"beach",
+    tee:[140,300], cup:[820,300],
+    walls:[], bumpers:[], sand:[[380,150,200,300]], water:[], movers:[] },
+
+  { name:"Duck Pond", par:3, theme:"pond",
+    tee:[140,300], cup:[820,300],
+    walls:[], bumpers:[],
+    sand:[], water:[[380,120,200,140],[380,340,200,140]], movers:[] },
+
+  { name:"Candy Land", par:3, theme:"candy",
+    tee:[140,300], cup:[820,300],
+    walls:[], bumpers:[[480,170,34],[480,430,34],[340,300,28],[620,300,28]],
+    sand:[], water:[], movers:[] },
+
+  { name:"Rainbow Finish", par:4, theme:"rainbow",
+    tee:[140,300], cup:[830,300],
+    walls:[[460,16,56,80],[460,504,56,80]], bumpers:[], sand:[], water:[],
+    movers:[{x:460,w:56,h:150,y0:96,y1:354,period:2.6}] },
+];
+
+/* ------------------------------- State ------------------------------- */
+let holeIdx = 0;
+let strokes = 0, total = 0;
+const holeScores = [];          // strokes per finished hole (session only)
+let state = "aiming";           // aiming | rolling | sinking | celebrate | gameover
+let ball = {x:0,y:0,vx:0,vy:0};
+let shotStart = [0,0];          // where the last putt was taken from (water rescue)
+let aim = {angle:0, power:0.55};
+let sinkAnim = 0;
+let particles = [], rockets = [], floats = [];
+let fireworkTimer = 0, fireworksLeft = 0;
+let keys = {};
+let dragging = false, dragPt = null;
+let time = 0;
+let firstHoleHintUsed = false;
+
+function currentHole(){ return HOLES[holeIdx]; }
+
+function loadHole(i){
+  holeIdx = i;
+  const h = currentHole();
+  strokes = 0;
+  ball.x = h.tee[0]; ball.y = h.tee[1]; ball.vx = 0; ball.vy = 0;
+  shotStart = [ball.x, ball.y];
+  aim.angle = Math.atan2(h.cup[1]-ball.y, h.cup[0]-ball.x);   // start aimed at the cup
+  aim.power = 0.55;
+  state = "aiming";
+  particles = []; rockets = []; floats = [];
+  updateHud();
+}
+
+function updateHud(){
+  document.getElementById("hudHole").textContent   = `Hole ${holeIdx+1} of ${HOLES.length}`;
+  document.getElementById("hudName").textContent   = currentHole().name;
+  document.getElementById("hudPar").textContent    = `Par ${currentHole().par}`;
+  document.getElementById("hudStrokes").textContent= `Strokes: ${strokes}`;
+  document.getElementById("hudTotal").textContent  = `Total: ${total}`;
+}
+
+/* ------------------------------- Sound ------------------------------- */
+let AC = null, muted = false;
+function ac(){
+  if(!AC){ AC = new (window.AudioContext||window.webkitAudioContext)(); }
+  if(AC.state === "suspended") AC.resume();
+  return AC;
+}
+function tone(freq, dur, type, vol, when, slideTo){
+  if(muted) return;
+  try{
+    const a = ac(), o = a.createOscillator(), g = a.createGain();
+    const t = a.currentTime + (when||0);
+    o.type = type||"sine"; o.frequency.setValueAtTime(freq, t);
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+    g.gain.setValueAtTime(vol||0.2, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    o.connect(g); g.connect(a.destination);
+    o.start(t); o.stop(t+dur+0.02);
+  }catch(e){}
+}
+function noiseBurst(when, dur, vol, freq){
+  if(muted) return;
+  try{
+    const a = ac();
+    const len = Math.max(1, Math.floor(a.sampleRate*dur));
+    const buf = a.createBuffer(1, len, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i] = Math.random()*2-1;
+    const src = a.createBufferSource(); src.buffer = buf;
+    const f = a.createBiquadFilter(); f.type="bandpass"; f.frequency.value=freq||1800; f.Q.value=0.8;
+    const g = a.createGain();
+    const t = a.currentTime + (when||0);
+    g.gain.setValueAtTime(vol||0.25, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    src.connect(f); f.connect(g); g.connect(a.destination);
+    src.start(t); src.stop(t+dur+0.02);
+  }catch(e){}
+}
+function sfxPutt(p){ tone(220+p*260, 0.09, "triangle", 0.28); }
+function sfxWall(sp){ tone(150+Math.min(sp,900)*0.15, 0.07, "square", 0.10); }
+function sfxBoing(){ tone(140, 0.22, "square", 0.14, 0, 420); }
+function sfxSplash(){ noiseBurst(0, 0.35, 0.3, 500); tone(300, 0.3, "sine", 0.15, 0, 90); }
+function sfxPop(){ noiseBurst(0, 0.12, 0.22, 2500); }
+function sfxCheer(){
+  // happy jingle
+  const notes = [523, 659, 784, 1047];
+  notes.forEach((f,i)=> tone(f, 0.28, "triangle", 0.25, i*0.13));
+  tone(1319, 0.5, "triangle", 0.22, 0.55);
+  // applause: many tiny claps
+  for(let i=0;i<34;i++){
+    noiseBurst(0.15 + Math.random()*1.6, 0.025+Math.random()*0.03, 0.10+Math.random()*0.12, 1200+Math.random()*2400);
+  }
+}
+
+/* ------------------------------- Input -------------------------------- */
+window.addEventListener("keydown", e=>{
+  if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space","Enter"].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+  if(e.code==="Space" || e.code==="Enter"){
+    if(document.getElementById("overlay").classList.contains("show")){
+      overlayAction();
+    }else if(state==="aiming" && !e.repeat){
+      shoot();
+    }
+  }
+});
+window.addEventListener("keyup", e=>{ keys[e.code]=false; });
+
+function canvasPoint(e){
+  const r = cv.getBoundingClientRect();
+  return { x:(e.clientX-r.left)*(W/r.width), y:(e.clientY-r.top)*(H/r.height) };
+}
+cv.addEventListener("pointerdown", e=>{
+  ac(); // unlock audio on first touch
+  if(state!=="aiming") return;
+  dragging = true; dragPt = canvasPoint(e);
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener("pointermove", e=>{
+  if(!dragging) return;
+  dragPt = canvasPoint(e);
+  const dx = dragPt.x-ball.x, dy = dragPt.y-ball.y;
+  const d = Math.hypot(dx,dy);
+  if(d>6){
+    aim.angle = Math.atan2(dy,dx);
+    aim.power = Math.max(0.15, Math.min(1, d/240));
+  }
+});
+cv.addEventListener("pointerup", e=>{
+  if(!dragging) return;
+  dragging = false;
+  const p = canvasPoint(e);
+  const d = Math.hypot(p.x-ball.x, p.y-ball.y);
+  if(state==="aiming" && d>28) shoot();   // tiny taps don't fire the ball
+});
+cv.addEventListener("pointercancel", ()=>{ dragging=false; });
+
+document.getElementById("btnMute").addEventListener("click", function(){
+  muted = !muted; this.textContent = muted ? "🔇" : "🔊";
+});
+document.getElementById("btnRestart").addEventListener("click", ()=>{
+  total = 0; holeScores.length = 0;
+  hideOverlay(); loadHole(0);
+});
+
+/* ------------------------------ Shooting ------------------------------ */
+const MAX_SPEED = 950;
+function shoot(){
+  firstHoleHintUsed = true;
+  shotStart = [ball.x, ball.y];
+  const sp = aim.power * MAX_SPEED;
+  ball.vx = Math.cos(aim.angle)*sp;
+  ball.vy = Math.sin(aim.angle)*sp;
+  strokes++; total++;
+  state = "rolling";
+  sfxPutt(aim.power);
+  updateHud();
+}
+
+/* ------------------------------ Physics ------------------------------- */
+function borderWalls(){
+  return [
+    [0,0,W,BORDER],[0,H-BORDER,W,BORDER],
+    [0,0,BORDER,H],[W-BORDER,0,BORDER,H]
+  ];
+}
+function moverRect(m){
+  const ph = 0.5 + 0.5*Math.sin(time*Math.PI*2/m.period);
+  return [m.x, m.y0 + (m.y1-m.y0)*ph, m.w, m.h];
+}
+function collideRect(r, rest){
+  const [rx,ry,rw,rh] = r;
+  const nx = Math.max(rx, Math.min(ball.x, rx+rw));
+  const ny = Math.max(ry, Math.min(ball.y, ry+rh));
+  let dx = ball.x-nx, dy = ball.y-ny;
+  let d = Math.hypot(dx,dy);
+  if(d >= BALL_R) return false;
+  if(d === 0){ dx = 0; dy = -1; d = 1; }   // ball center exactly on the rect edge
+  const ux = dx/d, uy = dy/d;
+  ball.x = nx + ux*(BALL_R+0.5);
+  ball.y = ny + uy*(BALL_R+0.5);
+  const dot = ball.vx*ux + ball.vy*uy;
+  if(dot < 0){
+    ball.vx -= (1+rest)*dot*ux;
+    ball.vy -= (1+rest)*dot*uy;
+    return true;
+  }
+  return false;
+}
+function collideBumper(b){
+  const dx = ball.x-b[0], dy = ball.y-b[1];
+  const d = Math.hypot(dx,dy), min = BALL_R+b[2];
+  if(d >= min || d === 0) return false;
+  const ux = dx/d, uy = dy/d;
+  ball.x = b[0]+ux*(min+0.5); ball.y = b[1]+uy*(min+0.5);
+  const dot = ball.vx*ux + ball.vy*uy;
+  if(dot < 0){
+    ball.vx -= 2.1*dot*ux;   // extra-bouncy!
+    ball.vy -= 2.1*dot*uy;
+    const sp = Math.hypot(ball.vx, ball.vy);
+    if(sp < 320){ ball.vx *= 320/sp; ball.vy *= 320/sp; }
+    return true;
+  }
+  return false;
+}
+function inRect(px,py,r){ return px>=r[0] && px<=r[0]+r[2] && py>=r[1] && py<=r[1]+r[3]; }
+
+function physics(dt){
+  const h = currentHole();
+  const speed = Math.hypot(ball.vx, ball.vy);
+  const steps = Math.min(8, Math.max(1, Math.ceil(speed*dt/6)));
+  const sdt = dt/steps;
+  let hitWall = false, hitBumper = false;
+
+  for(let s=0;s<steps;s++){
+    ball.x += ball.vx*sdt;
+    ball.y += ball.vy*sdt;
+    for(const r of borderWalls()) if(collideRect(r,0.75)) hitWall = true;
+    for(const r of h.walls)       if(collideRect(r,0.75)) hitWall = true;
+    for(const m of h.movers)      if(collideRect(moverRect(m),0.8)) hitWall = true;
+    for(const b of h.bumpers)     if(collideBumper(b)) hitBumper = true;
+  }
+  if(hitBumper){ sfxBoing(); addFloat(ball.x, ball.y-24, "Boing!", "#ff5fa2"); }
+  else if(hitWall && speed>120){ sfxWall(speed); }
+
+  // water rescue: gentle, no extra penalty
+  for(const w of h.water){
+    if(inRect(ball.x, ball.y, w)){
+      sfxSplash();
+      addFloat(ball.x, w[1]+20, "Splash! 💦", "#1a7fd4");
+      spawnSplash(ball.x, ball.y);
+      ball.x = shotStart[0]; ball.y = shotStart[1];
+      ball.vx = 0; ball.vy = 0;
+      state = "aiming";
+      aim.angle = Math.atan2(h.cup[1]-ball.y, h.cup[0]-ball.x);
+      return;
+    }
+  }
+
+  // friction (sand is sticky)
+  let base = 0.38;
+  for(const sRect of h.sand) if(inRect(ball.x, ball.y, sRect)) base = 0.004;
+  const f = Math.pow(base, dt);
+  ball.vx *= f; ball.vy *= f;
+
+  // the cup gives a friendly little pull
+  const dx = h.cup[0]-ball.x, dy = h.cup[1]-ball.y;
+  const dc = Math.hypot(dx,dy);
+  if(dc < 42 && dc > 0.001){
+    const pull = 520*(1-dc/42);
+    ball.vx += dx/dc*pull*dt;
+    ball.vy += dy/dc*pull*dt;
+  }
+  const spNow = Math.hypot(ball.vx, ball.vy);
+  if(dc < CUP_R+2 && spNow < 300){ startSink(); return; }
+
+  if(spNow < 12){
+    ball.vx = 0; ball.vy = 0;
+    state = "aiming";
+    aim.angle = Math.atan2(h.cup[1]-ball.y, h.cup[0]-ball.x);
+  }
+}
+
+/* --------------------------- Sink & celebrate -------------------------- */
+function startSink(){
+  state = "sinking";
+  sinkAnim = 0;
+  tone(600, 0.12, "sine", 0.25, 0, 200);
+}
+function celebrate(){
+  state = "celebrate";
+  fireworksLeft = 9; fireworkTimer = 0;
+  sfxCheer();
+  holeScores.push(strokes);
+  const h = currentHole();
+  let msg, emoji;
+  if(strokes === 1){ msg = "HOLE IN ONE!!"; emoji = "🌟⛳🌟"; }
+  else if(strokes <= h.par){ msg = "Super job!"; emoji = "🎉😄🎉"; }
+  else { msg = "You did it!"; emoji = "😊👏😊"; }
+  const stars = strokes<=h.par ? "⭐⭐⭐" : (strokes<=h.par+2 ? "⭐⭐" : "⭐");
+  setTimeout(()=>{
+    if(holeIdx < HOLES.length-1){
+      showOverlay(`
+        <p class="big">${emoji}</p>
+        <p class="big">${msg}</p>
+        <p class="stars">${stars}</p>
+        <p>You took <b>${strokes}</b> ${strokes===1?"putt":"putts"} (par ${h.par})</p>
+        <button id="cardBtn">Next Hole ▶</button>`);
+    }else{
+      state = "gameover";
+      fireworksLeft = 20;
+      const allStars = holeScores.reduce((a,s,i)=> a + (s<=HOLES[i].par?3:(s<=HOLES[i].par+2?2:1)), 0);
+      showOverlay(`
+        <p class="big">🏆🎊🏆</p>
+        <p class="big">${msg}</p>
+        <p class="big">You finished all ${HOLES.length} holes!</p>
+        <p class="stars">${"⭐".repeat(Math.max(1,Math.round(allStars/HOLES.length)))}</p>
+        <p>Total putts: <b>${total}</b> &nbsp;•&nbsp; Stars earned: <b>${allStars} / ${HOLES.length*3}</b></p>
+        <button id="cardBtn">Play Again 🔁</button>`);
+    }
+  }, 1200);
+}
+function showOverlay(html){
+  const card = document.getElementById("card");
+  card.innerHTML = html;
+  document.getElementById("overlay").classList.add("show");
+  document.getElementById("cardBtn").addEventListener("click", overlayAction);
+}
+function hideOverlay(){ document.getElementById("overlay").classList.remove("show"); }
+function overlayAction(){
+  hideOverlay();
+  if(state === "gameover"){
+    total = 0; holeScores.length = 0;
+    loadHole(0);
+  }else{
+    loadHole(holeIdx+1);
+  }
+}
+
+/* ------------------------------ Particles ------------------------------ */
+const FW_COLORS = ["#ff5fa2","#ffd94d","#5fd35f","#5fb8ff","#c78bff","#ff8c5f","#fff"];
+function spawnFirework(x,y){
+  sfxPop();
+  const col = FW_COLORS[Math.floor(Math.random()*FW_COLORS.length)];
+  const n = 36 + Math.floor(Math.random()*16);
+  for(let i=0;i<n;i++){
+    const a = Math.PI*2*i/n + Math.random()*0.2;
+    const sp = 90 + Math.random()*200;
+    particles.push({x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+      life: 1.1+Math.random()*0.6, age:0, col, size:2.5+Math.random()*2.5});
+  }
+}
+function spawnSplash(x,y){
+  for(let i=0;i<20;i++){
+    const a = -Math.PI/2 + (Math.random()-0.5)*1.6;
+    const sp = 100+Math.random()*220;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+      life:0.7+Math.random()*0.4, age:0, col:"#6ec6ff", size:3});
+  }
+}
+function addFloat(x,y,text,col){
+  floats.push({x,y,text,col,age:0,life:1.1});
+}
+function updateParticles(dt){
+  if((state==="celebrate"||state==="gameover") && fireworksLeft>0){
+    fireworkTimer -= dt;
+    if(fireworkTimer<=0){
+      fireworkTimer = 0.28+Math.random()*0.3;
+      fireworksLeft--;
+      spawnFirework(80+Math.random()*(W-160), 70+Math.random()*(H*0.55));
+    }
+  }
+  for(const p of particles){
+    p.age += dt; p.x += p.vx*dt; p.y += p.vy*dt;
+    p.vy += 220*dt; p.vx *= Math.pow(0.4,dt); p.vy *= Math.pow(0.55,dt);
+  }
+  particles = particles.filter(p=>p.age<p.life);
+  for(const f of floats){ f.age+=dt; f.y-=36*dt; }
+  floats = floats.filter(f=>f.age<f.life);
+}
+
+/* ------------------------------ Drawing -------------------------------- */
+function rr(x,y,w,h,r){
+  cx.beginPath();
+  cx.moveTo(x+r,y);
+  cx.arcTo(x+w,y,x+w,y+h,r); cx.arcTo(x+w,y+h,x,y+h,r);
+  cx.arcTo(x,y+h,x,y,r); cx.arcTo(x,y,x+w,y,r);
+  cx.closePath();
+}
+// deterministic pseudo-random for stable decorations
+function prand(seed){ const s = Math.sin(seed*127.1+311.7)*43758.5453; return s-Math.floor(s); }
+
+function drawGrass(theme){
+  const palettes = {
+    meadow:["#7ecb4f","#8fd75f"], garden:["#77c94e","#86d45d"],
+    beach:["#a5d96b","#b3e37a"], pond:["#74c561","#83d170"],
+    candy:["#8fd48b","#a0df9c"], rainbow:["#7ecb4f","#8fd75f"],
+  };
+  const [c1,c2] = palettes[theme] || palettes.meadow;
+  cx.fillStyle = c1; cx.fillRect(0,0,W,H);
+  cx.fillStyle = c2;
+  const s = 60;
+  for(let gx=0; gx<W; gx+=s)
+    for(let gy=0; gy<H; gy+=s)
+      if(((gx+gy)/s)%2===0) cx.fillRect(gx,gy,s,s);
+}
+function drawFlower(x,y,scale,hue){
+  cx.save(); cx.translate(x,y); cx.scale(scale,scale);
+  cx.fillStyle = hue;
+  for(let i=0;i<5;i++){
+    const a = Math.PI*2*i/5;
+    cx.beginPath(); cx.arc(Math.cos(a)*6, Math.sin(a)*6, 5, 0, 7); cx.fill();
+  }
+  cx.fillStyle = "#ffd94d";
+  cx.beginPath(); cx.arc(0,0,4,0,7); cx.fill();
+  cx.restore();
+}
+function drawSun(){
+  const x = 78, y = 74 + Math.sin(time*1.2)*4;
+  cx.save(); cx.translate(x,y);
+  cx.strokeStyle = "#ffd94d"; cx.lineWidth = 5; cx.lineCap="round";
+  for(let i=0;i<10;i++){
+    const a = Math.PI*2*i/10 + time*0.3;
+    cx.beginPath();
+    cx.moveTo(Math.cos(a)*36, Math.sin(a)*36);
+    cx.lineTo(Math.cos(a)*48, Math.sin(a)*48);
+    cx.stroke();
+  }
+  cx.fillStyle = "#ffde59";
+  cx.beginPath(); cx.arc(0,0,32,0,7); cx.fill();
+  cx.fillStyle = "#8a6d1a";
+  cx.beginPath(); cx.arc(-10,-6,3.4,0,7); cx.fill();
+  cx.beginPath(); cx.arc(10,-6,3.4,0,7); cx.fill();
+  cx.strokeStyle = "#8a6d1a"; cx.lineWidth = 3;
+  cx.beginPath(); cx.arc(0,4,12,0.25,Math.PI-0.25); cx.stroke();
+  cx.restore();
+}
+function drawCloud(x,y,s){
+  cx.fillStyle = "rgba(255,255,255,.92)";
+  cx.beginPath();
+  cx.arc(x,y,16*s,0,7); cx.arc(x+18*s,y-8*s,14*s,0,7);
+  cx.arc(x+36*s,y,16*s,0,7); cx.arc(x+18*s,y+6*s,15*s,0,7);
+  cx.fill();
+}
+function drawPalm(x,y){
+  cx.save(); cx.translate(x,y);
+  cx.strokeStyle = "#a5692a"; cx.lineWidth = 12; cx.lineCap="round";
+  cx.beginPath(); cx.moveTo(0,0); cx.quadraticCurveTo(10,-40,4,-78); cx.stroke();
+  cx.strokeStyle = "#3ba03b"; cx.lineWidth = 9;
+  for(let i=0;i<5;i++){
+    const a = -Math.PI/2 + (i-2)*0.55;
+    cx.beginPath(); cx.moveTo(4,-78);
+    cx.quadraticCurveTo(4+Math.cos(a)*34, -78+Math.sin(a)*18, 4+Math.cos(a)*52, -78+Math.sin(a)*34+12);
+    cx.stroke();
+  }
+  cx.restore();
+}
+function drawDuck(x,y){
+  const bob = Math.sin(time*2.2)*3;
+  cx.save(); cx.translate(x,y+bob);
+  cx.fillStyle = "#ffd94d";
+  cx.beginPath(); cx.ellipse(0,0,17,12,0,0,7); cx.fill();
+  cx.beginPath(); cx.arc(13,-11,9,0,7); cx.fill();
+  cx.fillStyle = "#ff8c2e";
+  cx.beginPath(); cx.moveTo(20,-11); cx.lineTo(30,-8); cx.lineTo(20,-6); cx.closePath(); cx.fill();
+  cx.fillStyle = "#333";
+  cx.beginPath(); cx.arc(15,-13,1.8,0,7); cx.fill();
+  cx.restore();
+}
+function drawLollipop(x,y,col){
+  cx.save(); cx.translate(x,y);
+  cx.strokeStyle = "#fff"; cx.lineWidth = 5;
+  cx.beginPath(); cx.moveTo(0,0); cx.lineTo(0,34); cx.stroke();
+  cx.fillStyle = col;
+  cx.beginPath(); cx.arc(0,-14,15,0,7); cx.fill();
+  cx.strokeStyle = "rgba(255,255,255,.8)"; cx.lineWidth = 3;
+  cx.beginPath(); cx.arc(0,-14,9,0.5,4); cx.stroke();
+  cx.restore();
+}
+function drawRainbow(x,y){
+  const cols = ["#ff5f5f","#ff9d4d","#ffd94d","#5fd35f","#5fb8ff","#c78bff"];
+  cx.save(); cx.lineWidth = 9; cx.lineCap = "butt";
+  cols.forEach((c,i)=>{
+    cx.strokeStyle = c;
+    cx.beginPath(); cx.arc(x, y, 110-i*9, Math.PI, 0); cx.stroke();
+  });
+  cx.restore();
+  drawCloud(x-116,y-4,0.8); drawCloud(x+82,y-4,0.8);
+}
+function drawStar(x,y,r,tw){
+  cx.save(); cx.translate(x,y); cx.rotate(tw);
+  cx.fillStyle = "#fff27a";
+  cx.beginPath();
+  for(let i=0;i<10;i++){
+    const rad = i%2===0 ? r : r*0.45;
+    const a = Math.PI*i/5 - Math.PI/2;
+    cx.lineTo(Math.cos(a)*rad, Math.sin(a)*rad);
+  }
+  cx.closePath(); cx.fill();
+  cx.restore();
+}
+function drawButterfly(x,y){
+  const flap = Math.abs(Math.sin(time*8))*0.6+0.4;
+  cx.save(); cx.translate(x,y);
+  cx.fillStyle = "#c78bff";
+  cx.beginPath(); cx.ellipse(-6*flap,-3,7*flap,6,-.4,0,7); cx.fill();
+  cx.beginPath(); cx.ellipse(6*flap,-3,7*flap,6,.4,0,7); cx.fill();
+  cx.fillStyle = "#5c4a7d";
+  cx.beginPath(); cx.ellipse(0,0,2,7,0,0,7); cx.fill();
+  cx.restore();
+}
+
+function drawDecorations(){
+  const h = currentHole(), t = h.theme;
+  // drifting clouds on every hole
+  const drift = (time*12)%(W+200)-100;
+  drawCloud(drift, 60, 1); drawCloud((drift+430)%(W+200)-100, 100, 0.7);
+  if(t==="meadow" || t==="rainbow"){
+    drawSun();
+    for(let i=0;i<7;i++){
+      const fx = 60+prand(i*3+holeIdx)*840, fy = 40+prand(i*7+holeIdx)*520;
+      // keep flowers off the fairway middle a bit — they're just decoration anyway
+      drawFlower(fx, fy, 0.8+prand(i)*0.5,
+        ["#ff8fbf","#ff8c5f","#c78bff","#ff5f9e"][i%4]);
+    }
+  }
+  if(t==="beach"){
+    drawSun(); drawPalm(880, 540); drawPalm(90, 555);
+    drawStar(250, 500, 13, 0.3);
+    drawStar(700, 110, 11, -0.4);
+  }
+  if(t==="pond"){
+    drawSun();
+    // lily pads on the water
+    for(const w of h.water){
+      cx.fillStyle = "#4caf50";
+      cx.beginPath(); cx.arc(w[0]+40, w[1]+35, 14, 0.5, 5.9); cx.lineTo(w[0]+40,w[1]+35); cx.fill();
+      cx.beginPath(); cx.arc(w[0]+150, w[1]+95, 12, 2.3, 7.6); cx.lineTo(w[0]+150,w[1]+95); cx.fill();
+    }
+    drawDuck(480, 180);
+  }
+  if(t==="candy"){
+    drawLollipop(80, 100, "#ff5fa2"); drawLollipop(880, 100, "#5fb8ff");
+    drawLollipop(80, 520, "#c78bff"); drawLollipop(880, 520, "#ff8c5f");
+  }
+  if(t==="rainbow"){
+    drawRainbow(h.cup[0], h.cup[1]-60);
+    for(let i=0;i<6;i++){
+      drawStar(60+prand(i*11)*840, 40+prand(i*23)*180, 8+prand(i)*6, time*(0.5+prand(i)));
+    }
+  }
+}
+
+function drawCourse(){
+  const h = currentHole();
+  drawGrass(h.theme);
+
+  // sand
+  for(const s of h.sand){
+    cx.fillStyle = "#f4df9a";
+    rr(s[0],s[1],s[2],s[3],18); cx.fill();
+    cx.fillStyle = "#e8cd7c";
+    for(let i=0;i<10;i++){
+      cx.beginPath();
+      cx.arc(s[0]+10+prand(i*31)* (s[2]-20), s[1]+10+prand(i*37)*(s[3]-20), 3, 0, 7);
+      cx.fill();
+    }
+  }
+  // water
+  for(const w of h.water){
+    cx.fillStyle = "#5fb8ff";
+    rr(w[0],w[1],w[2],w[3],14); cx.fill();
+    cx.strokeStyle = "rgba(255,255,255,.6)"; cx.lineWidth = 2.5;
+    for(let i=0;i<3;i++){
+      const wy = w[1]+22+i*((w[3]-40)/2.2) + Math.sin(time*2+i)*2;
+      cx.beginPath();
+      for(let px=0; px<=w[2]-36; px+=6){
+        const yy = wy + Math.sin((px/14)+time*3+i*2)*3;
+        if(px===0) cx.moveTo(w[0]+18+px, yy); else cx.lineTo(w[0]+18+px, yy);
+      }
+      cx.stroke();
+    }
+  }
+
+  drawDecorations();
+
+  // cup shadow ring + cup + flag
+  cx.fillStyle = "rgba(0,0,0,.15)";
+  cx.beginPath(); cx.arc(h.cup[0]+2, h.cup[1]+3, CUP_R+3, 0, 7); cx.fill();
+  cx.fillStyle = "#fff";
+  cx.beginPath(); cx.arc(h.cup[0], h.cup[1], CUP_R+3, 0, 7); cx.fill();
+  cx.fillStyle = "#333d2e";
+  cx.beginPath(); cx.arc(h.cup[0], h.cup[1], CUP_R, 0, 7); cx.fill();
+  const wave = Math.sin(time*3)*4;
+  cx.strokeStyle = "#e8e8e8"; cx.lineWidth = 4; cx.lineCap="round";
+  cx.beginPath(); cx.moveTo(h.cup[0], h.cup[1]-2); cx.lineTo(h.cup[0], h.cup[1]-58); cx.stroke();
+  cx.fillStyle = "#ff4d6d";
+  cx.beginPath();
+  cx.moveTo(h.cup[0], h.cup[1]-58);
+  cx.lineTo(h.cup[0]+34, h.cup[1]-48+wave);
+  cx.lineTo(h.cup[0], h.cup[1]-38);
+  cx.closePath(); cx.fill();
+
+  // walls
+  const wallFill = h.theme==="candy" ? "#ff8fbf" : (h.theme==="garden" ? "#4e9e3d" : "#c98c4e");
+  const wallEdge = h.theme==="candy" ? "#e05f92" : (h.theme==="garden" ? "#3b7a2e" : "#a5692a");
+  for(const r of [...borderWalls(), ...h.walls]){
+    cx.fillStyle = wallEdge; rr(r[0],r[1],r[2],r[3],8); cx.fill();
+    cx.fillStyle = wallFill; rr(r[0]+3,r[1]+3,Math.max(2,r[2]-6),Math.max(2,r[3]-6),6); cx.fill();
+  }
+  if(h.theme==="garden" && h.walls.length){
+    // hedge bumps on the big garden block
+    const g = h.walls[0];
+    cx.fillStyle = "#4e9e3d";
+    for(let px=g[0]+20; px<g[0]+g[2]; px+=44){
+      cx.beginPath(); cx.arc(px, g[1]+g[3]-2, 13, 0, 7); cx.fill();
+    }
+    for(let py=g[1]+20; py<g[1]+g[3]; py+=44){
+      cx.beginPath(); cx.arc(g[0]+g[2]-2, py, 13, 0, 7); cx.fill();
+    }
+    // flowers, sun and butterflies live on top of the hedge
+    for(let i=0;i<10;i++){
+      drawFlower(g[0]+40+prand(i*13)*(g[2]-80), g[1]+40+prand(i*17)*(g[3]-80),
+        1+prand(i*5)*0.6, ["#ff8fbf","#ffd94d","#ff8c5f","#c78bff"][i%4]);
+    }
+    drawSun();
+    drawButterfly(g[0]+300+Math.sin(time*0.9)*180, g[1]+180+Math.cos(time*0.7)*100);
+    drawButterfly(700+Math.cos(time*0.8)*120, 460+Math.sin(time*1.1)*40);
+  }
+
+  // bumpers (gumdrops)
+  const gumCols = ["#ff5fa2","#5fb8ff","#c78bff","#ff8c5f"];
+  h.bumpers.forEach((b,i)=>{
+    const squish = 1 + Math.sin(time*3+i)*0.02;
+    cx.save(); cx.translate(b[0],b[1]); cx.scale(1,squish);
+    cx.fillStyle = "rgba(0,0,0,.15)";
+    cx.beginPath(); cx.arc(2,4,b[2],0,7); cx.fill();
+    cx.fillStyle = gumCols[i%4];
+    cx.beginPath(); cx.arc(0,0,b[2],0,7); cx.fill();
+    cx.fillStyle = "rgba(255,255,255,.55)";
+    cx.beginPath(); cx.arc(-b[2]*0.3,-b[2]*0.35,b[2]*0.3,0,7); cx.fill();
+    cx.restore();
+  });
+
+  // moving cloud blocks
+  for(const m of h.movers){
+    const r = moverRect(m);
+    cx.fillStyle = "rgba(0,0,0,.12)";
+    rr(r[0]+3,r[1]+4,r[2],r[3],16); cx.fill();
+    cx.fillStyle = "#fff";
+    rr(r[0],r[1],r[2],r[3],16); cx.fill();
+    // sleepy cloud face
+    const fx = r[0]+r[2]/2, fy = r[1]+r[3]/2;
+    cx.fillStyle = "#8a8fa8";
+    cx.beginPath(); cx.arc(fx-9,fy-6,2.6,0,7); cx.fill();
+    cx.beginPath(); cx.arc(fx+9,fy-6,2.6,0,7); cx.fill();
+    cx.strokeStyle = "#8a8fa8"; cx.lineWidth = 2.5;
+    cx.beginPath(); cx.arc(fx,fy+4,7,0.3,Math.PI-0.3); cx.stroke();
+  }
+
+  // tee marker
+  cx.strokeStyle = "rgba(255,255,255,.55)"; cx.lineWidth = 3;
+  cx.beginPath(); cx.arc(h.tee[0], h.tee[1], 16, 0, 7); cx.stroke();
+}
+
+function drawBall(){
+  let r = BALL_R, bx = ball.x, by = ball.y;
+  const h = currentHole();
+  if(state==="sinking"){
+    const k = Math.min(1, sinkAnim/0.45);
+    r = BALL_R*(1-k);
+    bx = ball.x + (h.cup[0]-ball.x)*k;
+    by = ball.y + (h.cup[1]-ball.y)*k;
+    if(r<=1.6) return;
+  }
+  cx.fillStyle = "rgba(0,0,0,.18)";
+  cx.beginPath(); cx.ellipse(bx+2, by+4, r, r*0.75, 0, 0, 7); cx.fill();
+  cx.fillStyle = "#fff";
+  cx.beginPath(); cx.arc(bx, by, r, 0, 7); cx.fill();
+  cx.strokeStyle = "#d8d8d8"; cx.lineWidth = 1.5;
+  cx.beginPath(); cx.arc(bx, by, r-1, 0, 7); cx.stroke();
+  // friendly face on the ball
+  if(r > 6){
+    const sc = r/BALL_R;
+    cx.fillStyle = "#4a4a4a";
+    cx.beginPath(); cx.arc(bx-3.5*sc, by-2*sc, 1.6*sc, 0, 7); cx.fill();
+    cx.beginPath(); cx.arc(bx+3.5*sc, by-2*sc, 1.6*sc, 0, 7); cx.fill();
+    cx.strokeStyle = "#4a4a4a"; cx.lineWidth = 1.6*sc;
+    cx.beginPath(); cx.arc(bx, by+2*sc, 3.6*sc, 0.35, Math.PI-0.35); cx.stroke();
+  }
+}
+
+function drawAim(){
+  if(state!=="aiming") return;
+  const len = 46 + aim.power*130;
+  const ex = ball.x + Math.cos(aim.angle)*len;
+  const ey = ball.y + Math.sin(aim.angle)*len;
+  const g = cx.createLinearGradient(ball.x, ball.y, ex, ey);
+  g.addColorStop(0, "#5fd35f"); g.addColorStop(1, aim.power>0.7?"#ff4d6d":"#ffd94d");
+  cx.strokeStyle = g; cx.lineWidth = 7; cx.lineCap = "round";
+  cx.setLineDash([12,9]); cx.lineDashOffset = -time*40;
+  cx.beginPath(); cx.moveTo(ball.x, ball.y); cx.lineTo(ex, ey); cx.stroke();
+  cx.setLineDash([]);
+  // arrow head
+  cx.fillStyle = aim.power>0.7 ? "#ff4d6d" : "#ffd94d";
+  cx.save(); cx.translate(ex,ey); cx.rotate(aim.angle);
+  cx.beginPath(); cx.moveTo(14,0); cx.lineTo(-6,-9); cx.lineTo(-6,9); cx.closePath(); cx.fill();
+  cx.restore();
+  // power bubbles
+  const n = Math.round(aim.power*5);
+  for(let i=0;i<5;i++){
+    cx.fillStyle = i<n ? "#ff8c2e" : "rgba(255,255,255,.55)";
+    cx.beginPath(); cx.arc(ball.x-30+i*15, ball.y+32, 5, 0, 7); cx.fill();
+  }
+  if(holeIdx===0 && !firstHoleHintUsed){
+    cx.fillStyle = "rgba(255,255,255,.9)";
+    rr(ball.x-118, ball.y-84, 236, 34, 12); cx.fill();
+    cx.fillStyle = "#3a2e5c"; cx.font = "bold 17px 'Comic Sans MS','Segoe UI',sans-serif";
+    cx.textAlign = "center";
+    cx.fillText("Press SPACE or drag to putt! ⛳", ball.x, ball.y-61);
+  }
+}
+
+function drawParticles(){
+  for(const p of particles){
+    const a = 1-p.age/p.life;
+    cx.globalAlpha = Math.max(0,a);
+    cx.fillStyle = p.col;
+    cx.beginPath(); cx.arc(p.x, p.y, p.size*(0.5+a*0.5), 0, 7); cx.fill();
+  }
+  cx.globalAlpha = 1;
+  for(const f of floats){
+    const a = 1-f.age/f.life;
+    cx.globalAlpha = Math.max(0,a);
+    cx.font = "bold 24px 'Comic Sans MS','Segoe UI',sans-serif";
+    cx.textAlign = "center";
+    cx.lineWidth = 5; cx.strokeStyle = "#fff";
+    cx.strokeText(f.text, f.x, f.y);
+    cx.fillStyle = f.col; cx.fillText(f.text, f.x, f.y);
+  }
+  cx.globalAlpha = 1;
+  if(state==="celebrate" || state==="gameover"){
+    const s = 1 + Math.sin(time*6)*0.08;
+    cx.save(); cx.translate(W/2, H*0.32); cx.scale(s,s);
+    cx.font = "bold 54px 'Comic Sans MS','Segoe UI',sans-serif";
+    cx.textAlign="center";
+    cx.lineWidth = 10; cx.strokeStyle="#fff";
+    cx.strokeText("HOORAY! 🎉", 0, 0);
+    cx.fillStyle = "#ff5fa2"; cx.fillText("HOORAY! 🎉", 0, 0);
+    cx.restore();
+  }
+}
+
+/* ------------------------------ Main loop ------------------------------ */
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.033, (now-last)/1000);
+  last = now;
+  time += dt;
+
+  if(state==="aiming"){
+    const rot = 2.2*dt, pw = 0.75*dt;
+    if(keys["ArrowLeft"])  aim.angle -= rot;
+    if(keys["ArrowRight"]) aim.angle += rot;
+    if(keys["ArrowUp"])    aim.power = Math.min(1, aim.power+pw);
+    if(keys["ArrowDown"])  aim.power = Math.max(0.15, aim.power-pw);
+  }else if(state==="rolling"){
+    physics(dt);
+  }else if(state==="sinking"){
+    sinkAnim += dt;
+    if(sinkAnim>=0.5) celebrate();
+  }
+  updateParticles(dt);
+
+  drawCourse();
+  drawBall();
+  drawAim();
+  drawParticles();
+
+  requestAnimationFrame(frame);
+}
+
+loadHole(0);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
